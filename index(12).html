@@ -1,0 +1,274 @@
+<!doctype html>  
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>滾吧!橘子木瓜!</title>
+<style>
+body {
+    margin: 0;
+    background: #222;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+}
+canvas {
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+}
+
+/* 手機按鈕區塊 */
+#mobileControls {
+    position: fixed;
+    bottom: 20px;
+    width: 100%;
+    text-align: center;
+    z-index: 10;
+}
+
+#mobileControls button {
+    font-size: 20px;
+    padding: 12px 20px;
+    margin: 8px;
+    border-radius: 8px;
+    border: none;
+    background: #ff9800;
+    color: white;
+}
+
+/* 手機版重來按鈕預設隱藏 */
+#btnRestart {
+    display: none;
+}
+</style>
+</head>
+<body>
+
+<div id="mobileControls">
+    <button id="btnOrange">Left</button>
+    <button id="btnPapaya">Right</button>
+    <button id="btnRestart">重新開始</button>
+</div>
+
+<canvas id="game" width="800" height="600"></canvas>
+
+<script>
+(() => {
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const WIDTH = canvas.width;
+    const HEIGHT = canvas.height;
+
+    // 使用你提供的圖片 URL
+    const imgOrange = new Image(); imgOrange.src = "https://files.catbox.moe/8m703i.png";
+    const imgPapaya = new Image(); imgPapaya.src = "https://files.catbox.moe/rk0bpw.png";
+    const imgObstacle = new Image(); imgObstacle.src = "https://files.catbox.moe/rulu5f.png";
+
+    let imagesLoaded = 0;
+    const totalImages = 3;
+    function onImageLoad() { imagesLoaded++; if(imagesLoaded===totalImages) requestAnimationFrame(loop); }
+    function onImageError(src) { console.error("圖片載入失敗：",src); onImageLoad(); }
+
+    imgOrange.onload=onImageLoad; imgPapaya.onload=onImageLoad; imgObstacle.onload=onImageLoad;
+    imgOrange.onerror=()=>onImageError("player1"); imgPapaya.onerror=()=>onImageError("player2"); imgObstacle.onerror=()=>onImageError("obstacles");
+
+    const WHITE='#ffffff';
+    const BG_COLORS=['#ffb464','#ffd2a0','#f9a825','#ff7043'];
+
+    let orangeScore=10, papayaScore=10;
+    let highScoreOrange=Number(localStorage.getItem('orange_highscore')||0);
+    let highScorePapaya=Number(localStorage.getItem('papaya_highscore')||0);
+    let gameOver=false;
+    let obstacles=[];
+    let spawnTimer=0;
+    let lastTime=0;
+
+    const playerW=70, playerH=70;
+    const floorY=HEIGHT-100;
+    const gravity=1.8;
+    const jumpPower=18;
+    const maxJumpSpeed=-20;
+
+    const orange={x:100,y:floorY-playerH,w:playerW,h:playerH,vy:0,invincibleTimer:0};
+    const papaya={x:220,y:floorY-playerH,w:playerW,h:playerH,vy:0,invincibleTimer:0};
+
+    const maxJumps=2;
+    let orangeJumpCount=0, papayaJumpCount=0;
+
+    const OBSTACLE_DISPLAY_SIZE=80;
+    const COLLISION_SCALE=0.7;
+
+    window.addEventListener('keydown',(e)=>{
+        if(['Space','ArrowUp'].includes(e.code)) e.preventDefault();
+        if(e.code==='KeyR' && gameOver) resetGame();
+
+        if(!gameOver){
+            if(e.code==='Space' && orangeJumpCount<maxJumps){ orange.vy=-jumpPower; orangeJumpCount++; }
+            if(e.code==='ArrowUp' && papayaJumpCount<maxJumps){ papaya.vy=-jumpPower; papayaJumpCount++; }
+        }
+    });
+
+    // 手機按鈕操作
+    document.getElementById("btnOrange").addEventListener("touchstart", () => {
+        if(!gameOver && orangeJumpCount<maxJumps){
+            orange.vy=-jumpPower; orangeJumpCount++;
+        }
+    });
+
+    document.getElementById("btnPapaya").addEventListener("touchstart", () => {
+        if(!gameOver && papayaJumpCount<maxJumps){
+            papaya.vy=-jumpPower; papayaJumpCount++;
+        }
+    });
+
+    document.getElementById("btnRestart").addEventListener("touchstart", () => {
+        resetGame();
+        document.getElementById("btnRestart").style.display = "none";
+    });
+
+    function resetGame(){
+        orangeScore=10; papayaScore=10; obstacles=[]; gameOver=false;
+        orange.x=100; orange.y=floorY-playerH; orange.vy=0; orange.invincibleTimer=0;
+        papaya.x=220; papaya.y=floorY-playerH; papaya.vy=0; papaya.invincibleTimer=0;
+        orangeJumpCount=0; papayaJumpCount=0;
+        document.getElementById("btnRestart").style.display = "none";
+    }
+
+    function rectsCollide(a,b){
+        const aw=a.w*COLLISION_SCALE, ah=a.h*COLLISION_SCALE;
+        const ax=a.x+(a.w-aw)/2, ay=a.y+(a.h-ah)/2;
+        const bw=b.w*COLLISION_SCALE, bh=b.h*COLLISION_SCALE;
+        const bx=b.x+(b.w-bw)/2, by=b.y+(b.h-bh)/2;
+        return ax<bx+bw && ax+aw>bx && ay<by+bh && ay+ah>by;
+    }
+
+    function getObstacleSpeed(score){ return Math.min(6+Math.floor(score/20),12); }
+    function getSpawnInterval(score){ return Math.max(400,1000-score*5); }
+
+    function spawnObstacle(){
+        const x=WIDTH+Math.random()*200;
+        const y=floorY-OBSTACLE_DISPLAY_SIZE+20;
+        const w=OBSTACLE_DISPLAY_SIZE;
+        const h=OBSTACLE_DISPLAY_SIZE;
+        obstacles.push({x,y,w,h,passedOrange:false,passedPapaya:false});
+    }
+
+    function update(dt){
+        if(gameOver) return;
+
+        [orange,papaya].forEach(p=>{
+            p.vy+=gravity;
+            if(p.vy<maxJumpSpeed) p.vy=maxJumpSpeed;
+            p.y+=p.vy;
+
+            if(p.y+p.h>=floorY){
+                p.y=floorY-p.h; p.vy=0;
+                if(p===orange) orangeJumpCount=0;
+                if(p===papaya) papayaJumpCount=0;
+            }
+
+            if(p.invincibleTimer>0){
+                p.invincibleTimer-=dt;
+                if(p.invincibleTimer<0)p.invincibleTimer=0;
+            }
+        });
+
+        spawnTimer-=dt;
+        if(spawnTimer<=0){
+            spawnObstacle();
+            spawnTimer=getSpawnInterval(Math.max(orangeScore,papayaScore))+Math.random()*200;
+        }
+
+        const speed=getObstacleSpeed(Math.max(orangeScore,papayaScore));
+        obstacles.forEach(ob=>{
+            ob.x-=speed;
+
+            if(!ob.passedOrange && ob.x+ob.w<orange.x){ orangeScore+=2; ob.passedOrange=true; }
+            if(!ob.passedPapaya && ob.x+ob.w<papaya.x){ papayaScore+=2; ob.passedPapaya=true; }
+
+            if(rectsCollide(orange,ob) && orange.invincibleTimer<=0){
+                orangeScore-=5; if(orangeScore<0) orangeScore=0; orange.invincibleTimer=500;
+            }
+            if(rectsCollide(papaya,ob) && papaya.invincibleTimer<=0){
+                papayaScore-=5; if(papayaScore<0) papayaScore=0; papaya.invincibleTimer=500;
+            }
+        });
+
+        if(orangeScore<=0 || papayaScore<=0){
+            gameOver=true;
+            document.getElementById("btnRestart").style.display = "block";
+        }
+
+        obstacles=obstacles.filter(ob=>ob.x+ob.w>0);
+
+        if(orangeScore>highScoreOrange){
+            highScoreOrange=orangeScore; localStorage.setItem('orange_highscore',highScoreOrange);
+        }
+        if(papayaScore>highScorePapaya){
+            highScorePapaya=papayaScore; localStorage.setItem('papaya_highscore',highScorePapaya);
+        }
+    }
+
+    function draw(){
+        ctx.fillStyle=BG_COLORS[Math.max(orangeScore,papayaScore)%BG_COLORS.length];
+        ctx.fillRect(0,0,WIDTH,HEIGHT);
+
+        ctx.fillStyle=WHITE; 
+        ctx.fillRect(0,floorY,WIDTH,5);
+
+        drawPlayer(orange,imgOrange);
+        drawPlayer(papaya,imgPapaya);
+
+        obstacles.forEach(ob=>{
+            if(imgObstacle.complete) ctx.drawImage(imgObstacle,ob.x,ob.y,ob.w,ob.h);
+            else{
+                ctx.fillStyle='#333';
+                ctx.fillRect(ob.x,ob.y,ob.w,ob.h);
+            }
+        });
+
+        ctx.fillStyle='#000'; ctx.font='28px Arial';
+        ctx.fillText("Orange: "+orangeScore+" (Best: "+highScoreOrange+")",20,40);
+        ctx.fillText("Papaya: "+papayaScore+" (Best: "+highScorePapaya+")",20,80);
+
+        if(gameOver){
+            ctx.fillStyle='rgba(0,0,0,0.6)';
+            ctx.fillRect(0,0,WIDTH,HEIGHT);
+
+            ctx.fillStyle='#fff'; 
+            ctx.font='48px Arial';
+            ctx.fillText("Game Over",WIDTH/2-140,HEIGHT/2-40);
+
+            ctx.font='30px Arial';
+            ctx.fillText("Press R to Restart",WIDTH/2-150,HEIGHT/2+20);
+        }
+    }
+
+    function drawPlayer(p,img){
+        if(img.complete){
+            ctx.globalAlpha=p.invincibleTimer>0?0.5:1;
+            ctx.drawImage(img,p.x,p.y,p.w,p.h);
+            ctx.globalAlpha=1;
+        } else {
+            ctx.fillStyle=p.invincibleTimer>0?'rgba(255,0,0,0.5)':'#ff8800';
+            ctx.fillRect(p.x,p.y,p.w,p.h);
+        }
+    }
+
+    function loop(timestamp){
+        if(!lastTime) lastTime=timestamp;
+        const dt=timestamp-lastTime; 
+        lastTime=timestamp;
+
+        update(dt);
+        draw();
+        requestAnimationFrame(loop);
+    }
+})();
+</script>
+
+</body>
+</html>
